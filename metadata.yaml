@@ -1,0 +1,9 @@
+name: astrbot_plugin_cat_pat
+display_name: 猫猫虫拍拍
+desc: 在 QQ 群发送“拍 @群成员”，生成猫猫虫用粉色拍子拍打对方头像的 GIF。
+version: v1.0.0
+author: "2132223011"
+repo: https://github.com/2132223011/astrbot_plugin_cat_pat
+support_platforms:
+  - aiocqhttp
+astrbot_version: ">=4.16,<5"
