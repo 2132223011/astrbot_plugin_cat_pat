@@ -1,10 +1,12 @@
 """猫猫虫拍拍 · AstrBot / OneBot v11."""
 
 import asyncio
+import json
 import re
+from pathlib import Path
 
 import aiohttp
-from astrbot.api import logger
+from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import At, Image, Plain
 from astrbot.api.star import Context, Star
@@ -12,9 +14,19 @@ from astrbot.api.star import Context, Star
 from .animation import render_gif
 
 MAX_BYTES = 2 * 1024 * 1024
+DEFAULT_WHITELIST = json.loads(
+    Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
+)["qq_whitelist"]["default"]
 
 
-def target_qq(segments) -> str | None:
+def _is_protected(qq: str, config: AstrBotConfig | None) -> bool:
+    entries = (config or {}).get("qq_whitelist", DEFAULT_WHITELIST)
+    if not isinstance(entries, list):
+        entries = DEFAULT_WHITELIST
+    return any(str(item).strip() == qq for item in entries)
+
+
+def target_qq(segments, config: AstrBotConfig | None = None) -> str | None:
     """Match 拍 followed by one real OneBot mention, ignoring whitespace."""
     parts = [s for s in segments if not isinstance(s, Plain) or s.text.strip()]
     if len(parts) != 2:
@@ -25,12 +37,17 @@ def target_qq(segments) -> str | None:
     if not isinstance(mention, At):
         return None
     qq = str(mention.qq)
-    return qq if re.fullmatch(r"[1-9][0-9]{4,11}", qq) else None
+    if not re.fullmatch(r"[1-9][0-9]{4,11}", qq) or _is_protected(qq, config):
+        return None
+    return qq
 
 
 class PatFilter(filter.CustomFilter):
+    # AstrBot 在导入时注册过滤器。filter 的 cfg 是会话配置，插件配置由构造函数注入。
+    plugin_config: AstrBotConfig | None = None
+
     def filter(self, event: AstrMessageEvent, cfg) -> bool:
-        return target_qq(event.get_messages()) is not None
+        return target_qq(event.get_messages(), self.plugin_config) is not None
 
 
 async def fetch_avatar(qq: str) -> bytes:
@@ -52,8 +69,10 @@ async def fetch_avatar(qq: str) -> bytes:
 
 
 class CatPat(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
+        self.config = config
+        PatFilter.plugin_config = config
         self.slots = asyncio.Semaphore(2)
 
     @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
@@ -61,7 +80,7 @@ class CatPat(Star):
     @filter.custom_filter(PatFilter, False)
     async def pat(self, event: AstrMessageEvent):
         """拍 @群成员"""
-        qq = target_qq(event.get_messages())
+        qq = target_qq(event.get_messages(), self.config)
         if not qq:
             return
         event.should_call_llm(False)
